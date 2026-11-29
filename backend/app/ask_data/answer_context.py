@@ -20,6 +20,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 CACHE_TTL_SECONDS = 600
+RECENT_TTL_SECONDS = 30
 _COVERAGE: dict[str, tuple[float, dict[str, str] | None]] = {}
 
 _MONTHS_EN = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
@@ -51,11 +52,19 @@ def _as_date(value: Any) -> date | None:
         return None
 
 
-async def data_coverage(*, executor: Any, state: dict[str, Any], dataset: str, source: str, registry: Any) -> dict[str, str] | None:
-    """{"first": "2026-01-01", "last": "2026-08-31"} for the dataset's date column, cached per source; None without one."""
+async def data_coverage(
+    *, executor: Any, state: dict[str, Any], dataset: str, source: str, registry: Any, question: str = ""
+) -> dict[str, str] | None:
+    """{"first": "2026-01-01", "last": "2026-08-31"} for the dataset's date column, cached per source; None without one.
+
+    A question about time ("today", "latest", a month) is the one the range is told for, and data that keeps arriving (a stream) moves
+    its end: for such a question a range older than RECENT_TTL_SECONDS, or one that puts the named period after its end, is read again."""
     cached = _COVERAGE.get(source)
-    if cached and time.monotonic() - cached[0] < CACHE_TTL_SECONDS:
-        return cached[1]
+    if cached:
+        age = time.monotonic() - cached[0]
+        stale = bool(question) and (age >= RECENT_TTL_SECONDS and asks_about_time(question) or period_outside_coverage(question, cached[1]) is not None)
+        if age < CACHE_TTL_SECONDS and not stale:
+            return cached[1]
     expr = _time_expression(dataset, registry)
     if not expr:
         return None

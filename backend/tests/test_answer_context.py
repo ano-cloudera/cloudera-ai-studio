@@ -136,3 +136,35 @@ def test_the_data_range_is_only_told_when_the_question_is_about_time() -> None:
     assert asks_about_time("Total order Desember 2025")
     assert not asks_about_time("Bagaimana performa pengiriman kita secara keseluruhan?")
     assert not asks_about_time("Wilayah mana yang paling sering telat?")
+
+
+def test_a_cached_range_is_read_again_for_a_question_about_time_once_it_is_a_little_old_or_when_the_period_lies_after_its_end() -> None:
+    """Data that keeps arriving moves the end of the range: today must not be told as "up to the 25th" because the range is minutes old."""
+    import asyncio
+    import time
+    from types import SimpleNamespace
+
+    from app.ask_data import answer_context
+
+    calls: list[str] = []
+
+    class Executor:
+        def execute(self, sql, state):
+            calls.append(sql)
+            return {"rows": [{"first_date": "2025-01-01", "last_date": "2026-11-29"}]}
+
+    def ask(question: str, age: float):
+        answer_context._COVERAGE["v"] = (time.monotonic() - age, {"first": "2025-01-01", "last": "2026-11-25"})
+        return asyncio.run(answer_context.data_coverage(executor=Executor(), state={}, dataset="klaim", source="v", registry=SimpleNamespace(), question=question))
+
+    answer_context._COVERAGE.clear()
+    original = answer_context._time_expression
+    answer_context._time_expression = lambda dataset, registry: "d.tanggal_masuk"
+    try:
+        assert ask("Berapa klaim yang masuk hari ini?", 5)["last"] == "2026-11-25" and calls == []  # fresh: the cache is used
+        assert ask("Berapa total klaim?", 120)["last"] == "2026-11-25" and calls == []  # not about time: the cache is used
+        assert ask("Berapa klaim yang masuk hari ini?", 120)["last"] == "2026-11-29" and len(calls) == 1  # about time and older than 30 s
+        assert ask("Berapa klaim di Desember 2026?", 5)["last"] == "2026-11-29" and len(calls) == 2  # a period after the end
+    finally:
+        answer_context._time_expression = original
+        answer_context._COVERAGE.clear()

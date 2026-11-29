@@ -1019,6 +1019,7 @@ def build_workflow(deps: WorkflowDependencies):
                 dataset=coverage_source.get("dataset", ""),
                 source=coverage_source["source"],
                 registry=deps.semantic_context.registry,
+                question=str(state.get("question") or ""),
             )
         if len(rows) > 1 and state.get("reference_sql"):
             update["overall_value"] = await answer_context.overall_value(
