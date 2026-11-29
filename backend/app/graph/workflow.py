@@ -1008,8 +1008,21 @@ def build_workflow(deps: WorkflowDependencies):
             "query_result": result,
             "timings": _with_timing(state, "query_ms", _elapsed(started)),
         }
-        rows = result.get("rows") or []
         from app.ask_data import answer_context
+
+        resolution = state.get("semantic_resolution") if isinstance(state.get("semantic_resolution"), dict) else {}
+        intent = resolution.get("intent") if isinstance(resolution.get("intent"), dict) else None
+        if intent:
+            from app.ask_data.intent_satisfaction import dimension_display_name
+
+            registry = getattr(deps.semantic_context, "registry", None)
+            dataset = str((resolution.get("definition") or {}).get("base_dataset") or "")
+            names = {str(k): dimension_display_name(registry, dataset, str(k)) for k in intent.get("breakdown") or []}
+            result, unnamed_note = answer_context.set_aside_unnamed(result, intent, names)
+            if unnamed_note:
+                update["query_result"] = result
+                update["governed_partial_caveats"] = [*(state.get("governed_partial_caveats") or []), unnamed_note]
+        rows = result.get("rows") or []
 
         coverage_source = state.get("coverage_source") or {}
         if coverage_source.get("source") and getattr(deps.semantic_context, "registry", None) is not None:

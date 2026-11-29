@@ -1537,7 +1537,7 @@ class ChatService:
 
         Returns the response, the turn memory it leaves (so a follow-up can continue it), and what is not valid in the intent;
         when something is not valid no query runs, and the agent is told what to correct."""
-        from app.ask_data.understanding import _sanitise, check, to_resolution
+        from app.ask_data.understanding import _sanitise, check, to_resolution, with_exclusive_end
 
         request_id = str(uuid.uuid4())
         started = perf_counter()
@@ -1547,6 +1547,7 @@ class ChatService:
             return None, None, ["no published semantic model is loaded"]
         ctx = bundle.context
         values = await self._dimension_values(ctx, bundle, request_id)
+        intent = with_exclusive_end(intent)
         problems = check(intent, ctx, values)
         if problems:
             return None, None, problems

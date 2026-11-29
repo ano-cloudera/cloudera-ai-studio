@@ -15,7 +15,7 @@ import asyncio
 import json
 import logging
 import re
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
@@ -43,7 +43,7 @@ class QueryIntent(_Lenient):
     by_month: bool = Field(default=False, description="True when the question asks for a trend or a split by month.")
     filters: list[IntentFilter] = Field(default_factory=list)
     period_start: str | None = Field(default=None, description="First day of the period, YYYY-MM-DD, or null.")
-    period_end: str | None = Field(default=None, description="The day after the last day of the period, YYYY-MM-DD, or null.")
+    period_end: str | None = Field(default=None, description="Last day of the period (included in it), YYYY-MM-DD, or null.")
     sort: Literal["desc", "asc"] = "desc"
     limit: int | None = Field(default=None, description="How many rows when the question asks for a top or bottom N, else null.")
     language: Literal["id", "en"] = Field(default="en", description="The language of the question: id for Indonesian, en for English.")
@@ -132,6 +132,16 @@ def _date(text: str | None) -> date | None:
         return None
 
 
+def with_exclusive_end(intent: QueryIntent) -> QueryIntent:
+    """A model writes a period's last day ("Oktober" ends on 31 October); the query needs the day after it. Asking the model for
+    that day instead made it write the 31st and silently lose it. A model that still writes the day after whole months (the 1st
+    to a later 1st) is read as it meant. Called once on every period a model wrote; the compiled intent's end is exclusive."""
+    start, end = _date(intent.period_start), _date(intent.period_end)
+    if not (start and end) or end < start or (start.day == 1 and end.day == 1 and end > start):
+        return intent
+    return intent.model_copy(update={"period_end": (end + timedelta(days=1)).isoformat()})
+
+
 def _canonical(value: str, known: list[str]) -> str | None:
     folded = " ".join(str(value).casefold().split())
     return next((k for k in known if " ".join(k.casefold().split()) == folded), None)
@@ -194,7 +204,7 @@ def check(intent: QueryIntent, ctx: Any, values: dict[tuple[str, str], list[str]
                     problems.append(f"'{value}' is not a value of '{flt.dimension}'; its values are {known[:MAX_VALUES_SHOWN]}")
     start, end = _date(intent.period_start), _date(intent.period_end)
     if (intent.period_start or intent.period_end) and not (start and end and start < end):
-        problems.append("the period needs both period_start and period_end as YYYY-MM-DD, with period_end after period_start")
+        problems.append("the period needs both period_start and period_end as YYYY-MM-DD, with period_end (its last day) not before period_start")
     if intent.limit is not None and intent.limit < 1:
         problems.append("limit must be a positive number or null")
     return problems
@@ -357,16 +367,17 @@ async def understand(
         {"role": "system", "content": PROMPT.read_text(encoding="utf-8")},
         {"role": "user", "content": json.dumps(payload, ensure_ascii=False, default=str)},
     ]
-    intent = await provider.generate_structured(messages, QueryIntent, temperature=0.0, max_tokens=700)
+    written = await provider.generate_structured(messages, QueryIntent, temperature=0.0, max_tokens=700)
+    intent = with_exclusive_end(written)
     problems = check(intent, ctx, values, pinned_metric=pinned_metric, question=question)
     if problems:
         logger.info("understanding_repair question=%r problems=%s", question[:160], problems)
         messages += [
-            {"role": "assistant", "content": intent.model_dump_json()},
+            {"role": "assistant", "content": written.model_dump_json()},
             {"role": "user", "content": "These choices are not valid:\n- " + "\n- ".join(problems) + "\nReturn the corrected JSON, using only names and values from the catalog."},
         ]
         try:
-            intent = await provider.generate_structured(messages, QueryIntent, temperature=0.0, max_tokens=700)
+            intent = with_exclusive_end(await provider.generate_structured(messages, QueryIntent, temperature=0.0, max_tokens=700))
         except Exception:  # noqa: BLE001 - the first reading is still checked below
             logger.warning("understanding_repair_failed")
     if pinned_metric and intent.metric != pinned_metric and pinned_metric in ctx.metrics:

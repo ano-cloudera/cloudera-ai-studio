@@ -177,3 +177,32 @@ async def overall_value(*, executor: Any, state: dict[str, Any], sql: str) -> fl
     except Exception:  # noqa: BLE001 - the overall value is context, never the answer
         logger.warning("overall_value_failed")
         return None
+
+
+def set_aside_unnamed(result: dict[str, Any], intent: dict[str, Any], names: dict[str, str]) -> tuple[dict[str, Any], str | None]:
+    """A ranking without the rows that have no value in the dimension it ranks (a claim with no bank account is not an
+    account), and a note that still states their figure. A trend, and a result with nothing else to show, are left alone."""
+    keys = [str(k) for k in intent.get("breakdown") or []]
+    rows = list(result.get("rows") or [])
+    if not keys or intent.get("time_key"):
+        return result, None
+    unnamed = [row for row in rows if any(key in row and row[key] is None for key in keys)]
+    if not unnamed or len(unnamed) == len(rows):
+        return result, None
+    kept = [row for row in rows if row not in unnamed]
+    indonesian = intent.get("language") == "id"
+    label = " / ".join(names.get(key) or key.replace("_", " ") for key in keys)
+    figures = [row.get("metric_value") for row in unnamed if isinstance(row.get("metric_value"), (int, float))]
+    shown = ""
+    if len(unnamed) == 1 and figures:
+        value = float(figures[0])
+        text = f"{value:,.0f}" if value.is_integer() else f"{value:,.2f}"
+        if indonesian:
+            text = text.translate(str.maketrans(",.", ".,"))
+        shown = f" (nilainya {text})" if indonesian else f" (its figure is {text})"
+    note = (
+        f"Baris tanpa {label}{shown} tidak ikut diperingkat."
+        if indonesian
+        else f"Rows without {label}{shown} are left out of the ranking."
+    )
+    return {**result, "rows": kept, "row_count": len(kept)}, note

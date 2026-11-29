@@ -500,7 +500,9 @@ class SemanticContextService:
         if monthly:
             sql.append(f"ORDER BY {', '.join(groups)} ASC")
         else:
-            sql.append(f"ORDER BY metric_value {direction}")
+            # "Which X" is never answered by the rows that have no X: they rank last, so a top N cannot return them.
+            unnamed_last = f"CASE WHEN {' OR '.join(f'{expr} IS NULL' for expr in groups)} THEN 1 ELSE 0 END, " if groups else ""
+            sql.append(f"ORDER BY {unnamed_last}metric_value {direction}")
         sql.append(f"LIMIT {min(limit, cap) if limit else cap}")
         return "\n".join(sql)
 

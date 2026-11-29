@@ -13,7 +13,7 @@ Return JSON with:
 - `breakdown`: the dimension `key`s the question groups, ranks or compares by, from that metric's `breakdowns`.
 - `by_month`: true when the question asks for a trend, a monthly split or how something moved over time.
 - `filters`: the dimension values the question limits itself to, as `{"dimension": key, "values": [...]}`.
-- `period_start`, `period_end`: the period the question is about, as YYYY-MM-DD; `period_end` is the day after the last day. Null when no period is named.
+- `period_start`, `period_end`: the period the question is about, as YYYY-MM-DD; `period_end` is the last day of the period and is part of it (for October 2026: 2026-10-01 and 2026-10-31). Null when no period is named.
 - `sort`: "asc" when the question asks for the lowest, least or worst-performing on the low side, else "desc".
 - `limit`: N for a "top N" or "bottom N" question, else null.
 - `language`: "id" when the question is written in Indonesian (even with English metric names in it), else "en".

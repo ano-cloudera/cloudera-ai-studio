@@ -120,7 +120,7 @@ def test_the_sql_is_compiled_from_the_governed_formula_and_the_intent(ctx) -> No
 
 def test_a_top_n_question_is_limited_and_a_lowest_one_sorted_up(ctx) -> None:
     sql = ctx.compile_intent("tingkat_keterlambatan", {"breakdown": ["regional"], "sort": "asc", "limit": 3})
-    assert "ORDER BY metric_value ASC" in sql and sql.rstrip().endswith("LIMIT 3")
+    assert "metric_value ASC" in sql and sql.rstrip().endswith("LIMIT 3")
 
 
 def test_the_compiled_sql_passes_the_governed_sql_check(ctx) -> None:
@@ -266,3 +266,37 @@ def test_one_named_value_or_no_split_adds_no_filter_by_itself(ctx) -> None:
     assert _understand(ctx, one, "Volume Biosolar per regional dan produk")["intent"]["filters"] == []
     unsplit = Model({"metric": "total_volume", "breakdown": ["regional"], "filters": [], "language": "id"}, {"metric": "total_volume", "breakdown": ["regional"], "filters": [], "language": "id"})
     assert _understand(ctx, unsplit, "Volume Biosolar dan Pertalite per regional")["intent"]["filters"] == []
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "until"),
+    [
+        ("2026-10-01", "2026-10-31", "2026-11-01"),  # a month as its last day: the 31st is part of it
+        ("2026-10-01", "2026-11-01", "2026-11-01"),  # a model that still writes the day after a whole month
+        ("2026-01-01", "2026-12-31", "2027-01-01"),
+        ("2026-10-01", "2026-10-30", "2026-10-31"),  # "1 to 30 October" leaves the 31st out
+        ("2026-11-01", "2026-11-01", "2026-11-02"),  # one day
+    ],
+)
+def test_the_models_period_includes_its_last_day(ctx, start, end, until) -> None:
+    reading = {"metric": "total_volume", "period_start": start, "period_end": end, "language": "id"}
+    resolution = _understand(ctx, Model(reading, reading))
+    assert (resolution["intent"]["period_start"], resolution["intent"]["period_end"]) == (start, until)
+
+
+def test_a_ranking_puts_the_group_without_a_name_last_so_a_top_n_never_returns_it(ctx) -> None:
+    sql = ctx.compile_intent("tingkat_keterlambatan", {"breakdown": ["regional"], "limit": 1})
+    assert sql.splitlines()[-2].startswith("ORDER BY CASE WHEN ") and sql.splitlines()[-2].endswith(" IS NULL THEN 1 ELSE 0 END, metric_value DESC")
+
+
+def test_rows_without_a_name_are_noted_instead_of_ranked() -> None:
+    from app.ask_data.answer_context import set_aside_unnamed
+
+    result = {"columns": ["rekening", "metric_value"], "rows": [{"rekening": "A", "metric_value": 12}, {"rekening": None, "metric_value": 90193}], "row_count": 2}
+    kept, note = set_aside_unnamed(result, {"breakdown": ["rekening"], "language": "id"}, {"rekening": "Rekening Penggantian"})
+    assert kept["rows"] == [{"rekening": "A", "metric_value": 12}] and kept["row_count"] == 1
+    assert "90.193" in note and "Rekening Penggantian" in note
+    # A trend keeps every row, and so does a result whose only row has no name.
+    assert set_aside_unnamed(result, {"breakdown": ["rekening"], "time_key": "bulan"}, {}) == (result, None)
+    only = {**result, "rows": [{"rekening": None, "metric_value": 3}], "row_count": 1}
+    assert set_aside_unnamed(only, {"breakdown": ["rekening"]}, {}) == (only, None)

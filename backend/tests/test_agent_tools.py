@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import date, timedelta
 from typing import Any
 
 import pytest
@@ -268,7 +269,7 @@ def test_compare_joins_two_governed_periods_and_works_out_the_change(monkeypatch
                     a, b, c = self.periods
                     return model.model_validate({"calls": [{"tool": "compare", "why": "Kurir: paruh pertama vs kedua", "compare": {
                         "mode": "periods", "metric": "late_delivery_rate", "breakdown": [CARRIER],
-                        "period_a_start": a, "period_a_end": b, "period_b_start": b, "period_b_end": c}}]})
+                        "period_a_start": a, "period_a_end": (date.fromisoformat(b) - timedelta(days=1)).isoformat(), "period_b_start": b, "period_b_end": c}}]})
                 self.seen = json.loads(messages[-1]["content"])
                 return model.model_validate({"done": True})
             if model.__name__ == "AgentReport":
@@ -279,7 +280,7 @@ def test_compare_joins_two_governed_periods_and_works_out_the_change(monkeypatch
     probe = Replay(monkeypatch, AgentModel())
     first, last = probe.executor.con.execute("SELECT MIN(CAST(ship_date AS DATE)), MAX(CAST(ship_date AS DATE)) FROM delivery_shipments").fetchone()
     middle = first + (last - first) / 2
-    periods = (first.isoformat(), middle.isoformat(), (last + __import__("datetime").timedelta(days=1)).isoformat())
+    periods = (first.isoformat(), middle.isoformat(), last.isoformat())
     replay = Replay(monkeypatch, Comparing(periods))
     response, _ = _run(replay)
     card = response.agent_steps[0]
