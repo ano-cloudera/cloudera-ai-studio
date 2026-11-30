@@ -53,7 +53,7 @@ def test_a_valid_reading_becomes_the_resolution_without_a_second_call(ctx) -> No
     model = Model({
         "metric": "total_volume", "breakdown": [], "by_month": True,
         "filters": [{"dimension": "fuel_terminal", "values": ["kertapati"]}],
-        "period_start": "2025-07-01", "period_end": "2025-10-01", "language": "id",
+        "period_words": "Juli sampai September 2025", "period_start": "2025-07-01", "period_end": "2025-10-01", "language": "id",
     })
     resolution = _understand(ctx, model, "Volume Kertapati per bulan Juli sampai September 2025")
     assert len(model.sent) == 1
@@ -279,8 +279,8 @@ def test_one_named_value_or_no_split_adds_no_filter_by_itself(ctx) -> None:
     ],
 )
 def test_the_models_period_includes_its_last_day(ctx, start, end, until) -> None:
-    reading = {"metric": "total_volume", "period_start": start, "period_end": end, "language": "id"}
-    resolution = _understand(ctx, Model(reading, reading))
+    reading = {"metric": "total_volume", "period_words": "periode itu", "period_start": start, "period_end": end, "language": "id"}
+    resolution = _understand(ctx, Model(reading, reading), "Volume pada periode itu")
     assert (resolution["intent"]["period_start"], resolution["intent"]["period_end"]) == (start, until)
 
 
@@ -300,3 +300,37 @@ def test_rows_without_a_name_are_noted_instead_of_ranked() -> None:
     assert set_aside_unnamed(result, {"breakdown": ["rekening"], "time_key": "bulan"}, {}) == (result, None)
     only = {**result, "rows": [{"rekening": None, "metric_value": 3}], "row_count": 1}
     assert set_aside_unnamed(only, {"breakdown": ["rekening"]}, {}) == (only, None)
+
+
+def test_a_period_the_question_does_not_name_is_sent_back_and_then_left_out(ctx) -> None:
+    invented = {"metric": "total_volume", "period_words": "", "period_start": "2026-11-01", "period_end": "2026-11-30", "language": "id"}
+    model = Model(invented, invented)
+    resolution = _understand(ctx, model, "Terminal mana yang volumenya paling besar?")
+    assert len(model.sent) == 2 and "period_words" in model.sent[1][-1]["content"]
+    assert resolution["intent"]["period_start"] is None and resolution["intent"]["period_end"] is None
+    assert any("periode" in note.lower() for note in resolution["intent"]["notes"])
+    # Words copied from somewhere else do not count either.
+    copied = {**invented, "period_words": "November 2026"}
+    assert _understand(ctx, Model(copied, copied), "Terminal mana yang volumenya paling besar?")["intent"]["period_start"] is None
+
+
+def test_a_period_quoted_from_the_question_is_kept(ctx) -> None:
+    named = {"metric": "total_volume", "period_words": "bulan  Oktober 2026", "period_start": "2026-10-01", "period_end": "2026-10-31", "language": "id"}
+    model = Model(named)
+    resolution = _understand(ctx, model, "Berapa volume Bulan Oktober 2026?")
+    assert len(model.sent) == 1 and resolution["intent"]["period_end"] == "2026-11-01"
+
+
+def test_one_named_value_left_unfiltered_is_sent_back_and_noted_when_it_stays_out(ctx) -> None:
+    ignored = {"metric": "tingkat_keterlambatan", "breakdown": ["fuel_terminal"], "language": "id"}
+    model = Model(ignored, ignored)
+    resolution = _understand(ctx, model, "Keterlambatan di Papua Maluku per terminal")
+    assert len(model.sent) == 2 and "'Papua Maluku'" in model.sent[1][-1]["content"]
+    assert any("Papua Maluku" in note for note in resolution["intent"]["notes"])
+    fixed = {**ignored, "filters": [{"dimension": "regional", "values": ["Papua Maluku"]}]}
+    resolution = _understand(ctx, Model(ignored, fixed), "Keterlambatan di Papua Maluku per terminal")
+    assert resolution["intent"]["filters"] and not any("Papua Maluku" in note for note in resolution["intent"]["notes"])
+    # A one-word value is not asked about: it is too often an ordinary word of the question.
+    model = Model(ignored)
+    _understand(ctx, model, "Keterlambatan di Kalimantan per terminal")
+    assert len(model.sent) == 1

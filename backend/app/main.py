@@ -38,6 +38,9 @@ from app.platform.readiness import build_readiness_report
 from app.platform.accelerator import ACCELERATOR_VERSION
 from app.llm.registry import ProviderRegistry
 from app.services.chat import ChatService
+from app.core.logging_setup import show_application_logs
+
+show_application_logs()
 logger = logging.getLogger(__name__)
 
 

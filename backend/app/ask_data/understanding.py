@@ -42,6 +42,7 @@ class QueryIntent(_Lenient):
     breakdown: list[str] = Field(default_factory=list, description="Dimension `key`s to group by, from the metric's `breakdowns`.")
     by_month: bool = Field(default=False, description="True when the question asks for a trend or a split by month.")
     filters: list[IntentFilter] = Field(default_factory=list)
+    period_words: str = Field(default="", description="The words of the question that name the period, copied exactly; empty when it names none.")
     period_start: str | None = Field(default=None, description="First day of the period, YYYY-MM-DD, or null.")
     period_end: str | None = Field(default=None, description="Last day of the period (included in it), YYYY-MM-DD, or null.")
     sort: Literal["desc", "asc"] = "desc"
@@ -182,6 +183,12 @@ def check(intent: QueryIntent, ctx: Any, values: dict[tuple[str, str], list[str]
                 f"other value of '{key}' is included. If the question is about those values, add the filter (values copied exactly), keeping "
                 f"'{key}' in the breakdown when they are compared with each other. If they were only examples, keep it as it is."
             )
+    for key, value in unused_values(intent, ctx, values, question):
+        problems.append(
+            f"the question names {value!r}, which is a value of '{key}', but there is no filter on '{key}'. If the question limits itself to "
+            f"it, add the filter (value copied exactly) and keep the breakdown the question compares within it. If those words only say what "
+            "is measured or what is listed, keep it as it is."
+        )
     for flt in intent.filters:
         if len({str(v).casefold() for v in flt.values}) >= 2 and flt.dimension in supported and flt.dimension not in intent.breakdown:
             problems.append(
@@ -293,6 +300,50 @@ def _named_values(question: str, known: list[str]) -> list[str]:
     return [v for v in found if not any(v != other and " ".join(_words(v)) in " ".join(_words(other)) for other in found)]
 
 
+def unused_values(intent: QueryIntent, ctx: Any, values: dict[tuple[str, str], list[str]], question: str) -> list[tuple[str, str]]:
+    """The one value of a dimension that the question names while the reading neither filters nor splits by that dimension.
+
+    Only a value of two words or more counts: a one-word value is too often an ordinary word ("paling tinggi" is not the risk
+    level "Tinggi"). Words that the metric uses for itself, or that name a dimension ("rumah sakit" is both what is listed and one provider
+    type), are not taken for a value. Two or more named values, and a named value of the breakdown, are checked apart."""
+    if not question or intent.metric not in ctx.metrics:
+        return []
+    definition = ctx.metric_definition(intent.metric)
+    dataset = str(definition.get("base_dataset") or "")
+    times = set(_time_keys(ctx.registry, dataset))
+    supported = [str(k) for k in definition.get("allowed_dimensions") or [] if str(k) not in times]
+    context = definition.get("ai_context") if isinstance(definition.get("ai_context"), dict) else {}
+    said = [intent.metric.replace("_", " "), str(definition.get("description") or ""), str(context.get("display_name") or ""), *map(str, context.get("synonyms") or [])]
+    for key in supported:
+        entry = _dimension_entry(ctx.registry, dataset, key, {})
+        said += [str(entry["name"]), *entry.get("synonyms", [])]
+    taken = f" {' | '.join(' '.join(_words(s)) for s in said)} "
+    used = {*intent.breakdown, *(f.dimension for f in intent.filters)}
+    found: list[tuple[str, str]] = []
+    for key in supported:
+        named = _named_values(question, values.get((dataset, key)) or [])
+        if key in used or len(named) != 1:
+            continue
+        phrase = " ".join(_words(named[0]))
+        if " " in phrase and f" {phrase} " not in taken:
+            found.append((key, named[0]))
+    return found
+
+
+def period_problem(intent: QueryIntent, question: str) -> str | None:
+    """A period must come from the question: the model quotes the words that name it and code looks for them there. A model
+    that took a date from somewhere else (today, or an earlier answer) has nothing to quote."""
+    if not (intent.period_start or intent.period_end):
+        return None
+    quoted = " ".join(intent.period_words.casefold().split())
+    if quoted and quoted in " ".join(question.casefold().split()):
+        return None
+    return (
+        "a period is set, but `period_words` does not quote words of `question` that name a time. Copy those words from `question` into "
+        "`period_words` exactly; when the question names no time, set period_start and period_end to null."
+    )
+
+
 def add_named_filters(intent: QueryIntent, question: str, ctx: Any, values: dict[tuple[str, str], list[str]]) -> tuple[QueryIntent, list[str]]:
     """Two or more values of a dimension that the question names, and that the reading splits by but does not filter, are the
     things being compared: the filter is added. (One name is left alone: a breakdown filtered to one value is a single row.)
@@ -370,6 +421,9 @@ async def understand(
     written = await provider.generate_structured(messages, QueryIntent, temperature=0.0, max_tokens=700)
     intent = with_exclusive_end(written)
     problems = check(intent, ctx, values, pinned_metric=pinned_metric, question=question)
+    unquoted = period_problem(intent, question)
+    if unquoted:
+        problems.append(unquoted)
     if problems:
         logger.info("understanding_repair question=%r problems=%s", question[:160], problems)
         messages += [
@@ -383,9 +437,21 @@ async def understand(
     if pinned_metric and intent.metric != pinned_metric and pinned_metric in ctx.metrics:
         intent = intent.model_copy(update={"metric": pinned_metric})
     intent, notes = _sanitise(intent, ctx, values)
+    indonesian = intent.language == "id"
+    if period_problem(intent, question):
+        notes.append(
+            f"Pertanyaan tidak menyebut periode, jadi {intent.period_start} dan seterusnya tidak dipakai sebagai filter: hasilnya mencakup semua tanggal."
+            if indonesian
+            else "The question names no period, so none was applied: the figures cover every date."
+        )
+        intent = intent.model_copy(update={"period_start": None, "period_end": None})
     intent, carried = drop_carried_filters(intent, question, conversation)
     intent, named = add_named_filters(intent, question, ctx, values)
-    notes = [*notes, *carried, *named]
+    left_out = [
+        f"Pertanyaan menyebut {value}, tetapi hasil ini tidak difilter ke nilai itu." if indonesian else f"The question names {value}, but these figures are not filtered to it."
+        for _key, value in unused_values(intent, ctx, values, question)
+    ]
+    notes = [*notes, *carried, *named, *left_out]
     logger.info(
         "understanding question=%r metric=%s breakdown=%s by_month=%s filters=%s period=%s..%s language=%s notes=%s",
         question[:160], intent.metric, intent.breakdown, intent.by_month, [(f.dimension, f.values) for f in intent.filters],
