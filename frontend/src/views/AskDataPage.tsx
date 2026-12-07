@@ -519,8 +519,8 @@ export function AskDataPage() {
     setChatSessionSidebar,
   ])
 
-  const downloadChat = useCallback(async () => {
-    if (!messages.length || downloadingPdf) return
+  const downloadPdf = useCallback(async (exported: StoredMessage[]) => {
+    if (!exported.length || downloadingPdf) return
     const root = conversationExportRef.current
     setDownloadingPdf(true)
     setError('')
@@ -530,8 +530,8 @@ export function AskDataPage() {
     })
     try {
       await downloadConversationPdf({
-        title: sessionTitle(messages),
-        messages,
+        title: sessionTitle(exported),
+        messages: exported,
         appName: appConfig.headerTitle,
         chartRoot: root,
       })
@@ -542,7 +542,20 @@ export function AskDataPage() {
       setPdfExportPreview(false)
       setDownloadingPdf(false)
     }
-  }, [messages, downloadingPdf])
+  }, [downloadingPdf])
+
+  const downloadChat = useCallback(() => downloadPdf(messages), [downloadPdf, messages])
+
+  // One report on its own: the question that asked for it and its answer, not the whole conversation.
+  const downloadReport = useCallback(
+    (requestId: string | null) => {
+      const index = requestId ? messages.findIndex(message => message.response?.request_id === requestId) : -1
+      if (index < 0) return downloadChat()
+      const asked = [...messages.slice(0, index)].reverse().find(message => message.role === 'user')
+      return downloadPdf(asked ? [asked, messages[index]] : [messages[index]])
+    },
+    [messages, downloadPdf, downloadChat],
+  )
 
   useEffect(() => {
     setChatPageChrome({
@@ -657,6 +670,8 @@ export function AskDataPage() {
                                 title: reportSectionTitle(message.response),
                                 active: activeReportSectionId === message.response.request_id,
                                 onOpen: () => openReportSection(message.response!.request_id),
+                                onDownload: () => void downloadReport(message.response!.request_id),
+                                downloading: downloadingPdf,
                               }
                             : undefined
                         }
@@ -802,7 +817,7 @@ export function AskDataPage() {
                 userQuestion={activeReportSection?.userQuestion ?? ''}
                 sections={reportSections}
                 activeSectionId={activeReportSectionId}
-                onExportPdf={() => void downloadChat()}
+                onExportPdf={() => void downloadReport(activeReportSectionId)}
                 exportingPdf={downloadingPdf}
                 onAsk={question => void submit(question)}
               />
@@ -819,7 +834,7 @@ export function AskDataPage() {
             userQuestion={activeReportSection?.userQuestion ?? ''}
             sections={reportSections}
             activeSectionId={activeReportSectionId}
-            onExportPdf={() => void downloadChat()}
+            onExportPdf={() => void downloadReport(activeReportSectionId)}
             exportingPdf={downloadingPdf}
             onAsk={question => void submit(question)}
           />
@@ -865,7 +880,7 @@ function StructuredAnswer({
   onFollowUp?: (question: string) => void
   onViewRagSources?: () => void
   clarificationDisabled?: boolean
-  reportArtifact?: { title: string; active: boolean; onOpen: () => void }
+  reportArtifact?: { title: string; active: boolean; onOpen: () => void; onDownload?: () => void; downloading?: boolean }
   onOpenWorkspace?: () => void
 }) {
   rememberColumnLabels(response.data.column_labels)
@@ -1099,6 +1114,8 @@ function StructuredAnswer({
           subtitle={isRagResponse(response) ? 'Sources' : appConfig.reportDocumentLabel}
           active={reportArtifact!.active}
           onOpen={reportArtifact!.onOpen}
+          onDownload={expandForExport ? undefined : reportArtifact!.onDownload}
+          downloading={reportArtifact!.downloading}
         />
         {isRagResponse(response) && ragCitationCount(response) > 0 ? (
           <button
@@ -1315,6 +1332,8 @@ function StructuredAnswer({
           subtitle={appConfig.reportDocumentLabel}
           active={reportArtifact.active}
           onOpen={reportArtifact.onOpen}
+          onDownload={expandForExport ? undefined : reportArtifact.onDownload}
+          downloading={reportArtifact.downloading}
         />
       )}
 

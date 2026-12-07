@@ -25,8 +25,17 @@ const CHART_MARGIN_DEFAULT_BOTTOM_EMBEDDED = 32
 /** Extra headroom above tallest bar/line so values do not touch the chart top. */
 const Y_AXIS_HEADROOM = 1.2
 
+/** The axis top rounded up to a figure a reader can read (1.5T, not 1459.6B), so the last tick is a round number too. */
+export function niceCeiling(value: number): number {
+  if (!(value > 0)) return value
+  const magnitude = 10 ** Math.floor(Math.log10(value))
+  const step = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find(candidate => candidate * magnitude >= value - 1e-9) ?? 10
+  return step * magnitude
+}
+
 function formatAxisNumber(value: number): string {
   const abs = Math.abs(value)
+  if (abs >= 1_000_000_000_000) return `${(value / 1_000_000_000_000).toFixed(abs % 1_000_000_000_000 === 0 ? 0 : 1)}T`
   if (abs >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(abs % 1_000_000_000 === 0 ? 0 : 1)}B`
   if (abs >= 1_000_000) return `${(value / 1_000_000).toFixed(abs % 1_000_000 === 0 ? 0 : 1)}M`
   if (abs >= 1_000) return `${(value / 1_000).toFixed(abs % 1_000 === 0 ? 0 : 1)}K`
@@ -140,7 +149,7 @@ export function AnswerChart({
     return Number.isFinite(parsed) ? parsed : null
   }
   const rawYValues = rows.map(row => coerceY(row[yField])).filter((v): v is number => v !== null)
-  const plausibleY = rawYValues.filter(v => v >= 0 && v < 1e12)
+  const plausibleY = rawYValues.filter(v => v >= 0 && v < 1e18)
   const maxY = (plausibleY.length ? plausibleY : rawYValues).length
     ? Math.max(...(plausibleY.length ? plausibleY : rawYValues))
     : 0
@@ -194,7 +203,8 @@ export function AnswerChart({
   const denseBarCategories = chart.type === 'bar' && categoryCount >= 6
   const denseCategories = denseBarCategories || denseTimeAxis
   const chartMargin = {
-    top: embedded ? 8 : 12,
+    // Room above the tallest bar for the value written on it.
+    top: embedded ? 18 : 22,
     right: 16,
     bottom: denseTimeAxis
       ? embedded
@@ -212,7 +222,7 @@ export function AnswerChart({
   const keys = visibleSeriesNames.length ? visibleSeriesNames : [yField]
   const yHeadroom = denseTimeAxis ? 1.1 : Y_AXIS_HEADROOM
   const yCeiling =
-    maxY > 0 ? Math.ceil(maxY * yHeadroom) : scaleRatioToPercent ? 100 : 1
+    maxY > 0 ? niceCeiling(maxY * yHeadroom) : scaleRatioToPercent ? 100 : 1
   const yDomain: [number, number] = scaleRatioToPercent
     ? [0, Math.min(100, yCeiling)]
     : [0, yCeiling]
@@ -320,16 +330,33 @@ export function AnswerChart({
           timeOnX ? formatTimeAxisLabel(label) ?? String(label) : String(label)
         }
       />
-      {visibleSeriesNames.length > 0 && <Legend verticalAlign="bottom" wrapperStyle={{ fontSize: LEGEND_FONT, paddingTop: 8 }} />}
     </>
   )
+  // The legend is a list under the chart, so the whole height is for the bars; in the panel there is room for a taller one.
   const chartHeight = denseCategories
     ? embedded
       ? 'h-[16.1rem]'
-      : 'h-[25.3rem]'
+      : 'h-[30rem]'
     : embedded
       ? 'h-[14.95rem]'
-      : 'h-[20.7rem]'
+      : 'h-[26rem]'
+  const lineLike = view === 'line' || (!horizontal && view !== 'bar' && view !== 'stacked' && (chart.type === 'line' || chart.type === 'area'))
+  const legendColor = (key: string, index: number) =>
+    lineLike ? COLORS[index % COLORS.length] : key === othersName ? '#CBD5E1' : PIE_COLORS[index % PIE_COLORS.length]
+  const legendName = (key: string) => (lineLike ? formatBusinessLabel(key) : key)
+  const showLegend = keys.length > 1 && visibleSeriesNames.length > 0 && view !== 'pie' && view !== 'pareto' && view !== 'vs_overall' && chart.type !== 'scatter' && chart.type !== 'pie'
+  // One series per line, in the order of the bars, each with its colour: long names stay whole instead of wrapping
+  // into each other.
+  const legend = showLegend ? (
+    <ul className="mt-3 flex flex-col gap-1.5" data-testid="chart-legend" style={{ fontSize: LEGEND_FONT }}>
+      {keys.map((key, index) => (
+        <li key={key} className="flex items-start gap-2 text-slate-700">
+          <span aria-hidden="true" className="mt-[3px] h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: legendColor(key, index) }} />
+          <span>{legendName(key)}</span>
+        </li>
+      ))}
+    </ul>
+  ) : null
   const body = (
     <>
       {(!hideTitle || views.length > 1) && (
@@ -364,7 +391,7 @@ export function AnswerChart({
         </p>
       )}
       {/* No series animation: the chart is whole the moment it appears, so a PDF export never captures it half-drawn. */}
-      <div className={horizontal ? '' : chartHeight} style={horizontal ? { height: Math.max(180, horizontalData.length * 26 + 16 + (series ? 60 : 0)) } : undefined} data-testid={horizontal ? 'chart-horizontal' : undefined}>
+      <div className={horizontal ? '' : chartHeight} style={horizontal ? { height: Math.max(180, horizontalData.length * 26 + 16 + (series ? 28 : 0)) } : undefined} data-testid={horizontal ? 'chart-horizontal' : undefined}>
         <ResponsiveContainer width="100%" height="100%">
     {view === 'pareto' ? (
       <ComposedChart data={paretoRows(labelRows, chart.x!, yField)} margin={chartMargin}>
@@ -405,7 +432,7 @@ export function AnswerChart({
     ) : view === 'line' ? (
       <LineChart data={data} margin={chartMargin}>{axes}{keys.map((key, index) => <Line key={key} dataKey={key} name={key === 'metric_value' ? valueName : formatBusinessLabel(key)} stroke={COLORS[index % COLORS.length]} strokeWidth={2} dot={{ r: 3 }} isAnimationActive={false} />)}</LineChart>
     ) : horizontal ? (
-      <BarChart layout="vertical" data={horizontalData} margin={{ top: series ? 28 : 4, right: series ? 16 : 64, bottom: series ? 8 : 4, left: 4 }} barCategoryGap={6}>
+      <BarChart layout="vertical" data={horizontalData} margin={{ top: 4, right: series ? 16 : 64, bottom: series ? 8 : 4, left: 4 }} barCategoryGap={6}>
         <CartesianGrid horizontal={false} stroke="#E7E8F0" />
         {series ? (
           <XAxis type="number" orientation="bottom" tick={tick} axisLine={false} tickLine={false} tickFormatter={formatAxisNumber} />
@@ -428,12 +455,6 @@ export function AnswerChart({
         />
         {series ? (
           <>
-            <Legend
-              verticalAlign="top"
-              align="left"
-              wrapperStyle={{ fontSize: LEGEND_FONT, paddingBottom: 6 }}
-              formatter={(value: unknown) => <span style={{ color: '#334155' }}>{String(value)}</span>}
-            />
             {keys.map((key, index) => (
               <Bar key={key} dataKey={key} name={key} fill={key === othersName ? '#CBD5E1' : PIE_COLORS[index % PIE_COLORS.length]} stackId="stack" barSize={16} isAnimationActive={false} />
             ))}
@@ -465,6 +486,7 @@ export function AnswerChart({
           ))}</LineChart>}
         </ResponsiveContainer>
       </div>
+      {legend}
       {horizontal && categoryCount > HORIZONTAL_MAX && (
         <p className="viz-caption mt-1" data-testid="chart-more-note">
           Showing the first {HORIZONTAL_MAX} of {categoryCount}. The Table tab has all of them.

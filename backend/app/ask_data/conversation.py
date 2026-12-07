@@ -211,9 +211,11 @@ async def read_turn(
     question: str,
     history: list[dict[str, Any]] | None,
     semantic_context: Any = None,
+    documents: list[str] | None = None,
 ) -> TurnReading:
     """Read the new question in the light of the conversation. Never raises: without the model the question is used
-    as written."""
+    as written. `documents` names the document libraries the agent can search (SOPs, policies), so a question that needs
+    a rule from them beside the data is read as one for the agent."""
     question = question.strip()
     history = [entry for entry in history or [] if isinstance(entry, dict)]
     if looks_like_small_talk(question):
@@ -229,6 +231,7 @@ async def read_turn(
         "last_turn": turns[-1] if turns else None,
         "earlier_turns": turns[:-1],
         "metrics": menu,
+        "documents": list(documents or []),
     }
     try:
         reading = await provider.generate_structured(

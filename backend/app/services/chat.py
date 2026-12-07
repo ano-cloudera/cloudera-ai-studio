@@ -734,8 +734,9 @@ class ChatService:
         except Exception:
             return []
 
-    def ready_library_ids(self) -> list[str]:
-        """Knowledge libraries that hold at least one document, for steps that look something up in the documents."""
+    def ready_libraries(self) -> list[dict[str, str]]:
+        """Knowledge libraries that hold at least one document (id, name, description), for steps that look something up in
+        the documents and for the reader, which must know they exist to send a question that needs them to the agent."""
         factory = self.dependencies.session_factory
         scope = self._project_scope
         if factory is None or not scope:
@@ -745,10 +746,22 @@ class ChatService:
 
             with factory() as session:
                 items = LibraryService(session).list_libraries(workspace_id=uuid.UUID(scope[0]), project_id=uuid.UUID(scope[1]))
-            return [str(item.id) for item in items if int(getattr(item, "document_count", 0) or 0) > 0]
+            return [
+                {"id": str(item.id), "name": str(getattr(item, "name", "") or ""), "description": str(getattr(item, "description", "") or "")}
+                for item in items
+                if int(getattr(item, "document_count", 0) or 0) > 0
+            ]
         except Exception:
             logger.exception("ready_library_ids_failed")
             return []
+
+    def ready_library_ids(self) -> list[str]:
+        """Knowledge libraries that hold at least one document, for steps that look something up in the documents."""
+        return [item["id"] for item in self.ready_libraries()]
+
+    def _document_names(self) -> list[str]:
+        """What the reader is told about the documents: each library's name and description."""
+        return [": ".join(part for part in (item["name"], item["description"]) if part) for item in self.ready_libraries()]
 
     def finalize_response(self, response: AskDataResponse) -> AskDataResponse:
         return self._finalize_response(response)
@@ -781,6 +794,7 @@ class ChatService:
             question=request.question,
             history=history,
             semantic_context=self.dependencies.semantic_context,
+            documents=self._document_names(),
         )
         reading = self._guard_rewrite(request.question, reading, last_turn(history))
         if len(self._readings) > 256:
@@ -957,6 +971,7 @@ class ChatService:
             question=request.question,
             history=conversation_history,
             semantic_context=self.dependencies.semantic_context,
+            documents=self._document_names(),
         )
 
     def _build_initial_state(

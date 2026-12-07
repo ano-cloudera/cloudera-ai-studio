@@ -96,3 +96,22 @@ def test_the_previous_turns_show_how_each_was_read_and_its_first_rows() -> None:
         "answer": "NusaCargo is the latest.",
         "first_rows": [{"carrier": f"C{i}", "metric_value": i} for i in range(5)],
     }
+
+
+@pytest.mark.asyncio
+async def test_the_reader_is_told_which_documents_the_agent_can_search() -> None:
+    # Without them, "which provider is over the audit limit in the SOP?" reads as one table and the SOP is never opened.
+    import json
+
+    sent: list = []
+
+    class Spy(Model):
+        async def generate_structured(self, messages, model, **kwargs):  # noqa: ANN001
+            sent.append(json.loads(messages[-1]["content"]))
+            return await super().generate_structured(messages, model, **kwargs)
+
+    spy = Spy(TurnReading(kind="analysis", standalone_question="x"))
+    reading = await read_turn(provider=spy, question="Provider mana yang melewati batas audit di SOP?", history=HISTORY, documents=["SOP: investigasi fraud"])
+    assert sent[0]["documents"] == ["SOP: investigasi fraud"] and reading.kind == "analysis"
+    await read_turn(provider=spy, question="Late rate per region", history=HISTORY)
+    assert sent[1]["documents"] == []

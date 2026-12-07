@@ -9,14 +9,14 @@ vi.mock('recharts', () => {
     LineChart: container, PieChart: container, CartesianGrid: () => null, Tooltip: () => null,
     Legend: ({ wrapperStyle }: { wrapperStyle?: { fontSize?: number } }) => <div data-testid="legend" data-font-size={wrapperStyle?.fontSize} />, Cell: () => null, Pie: container,
     XAxis: ({ dataKey, tick, interval }: { dataKey?: string; tick?: { fontSize?: number }; interval?: number }) => <div data-testid="x-axis" data-key={dataKey} data-font-size={tick?.fontSize} data-interval={interval} />,
-    YAxis: ({ dataKey, tick }: { dataKey?: string; tick?: { fontSize?: number } }) => <div data-testid="y-axis" data-key={dataKey} data-font-size={tick?.fontSize} />,
+    YAxis: ({ dataKey, tick, domain }: { dataKey?: string; tick?: { fontSize?: number }; domain?: unknown }) => <div data-testid="y-axis" data-key={dataKey} data-font-size={tick?.fontSize} data-domain={domain ? JSON.stringify(domain) : undefined} />,
     Scatter: ({ name }: { name?: string }) => <div data-testid="scatter" data-name={name} />,
     Bar: ({ dataKey, maxBarSize, children }: { dataKey?: string; maxBarSize?: number; children?: React.ReactNode }) => <div data-testid="bar" data-key={dataKey} data-max-size={maxBarSize}>{children}</div>, Area: () => null, Line: () => null,
     ComposedChart: container, LabelList: () => <div data-testid="value-labels" />, ReferenceLine: () => null,
   }
 })
 
-import { AnswerChart } from './AnswerChart'
+import { AnswerChart, niceCeiling } from './AnswerChart'
 
 describe('AnswerChart', () => {
   afterEach(cleanup)
@@ -194,5 +194,34 @@ describe('AnswerChart comparing two things', () => {
     render(<AnswerChart chart={bar} rows={rows} metric={{ unitFormat: 'percent' }} />)
     expect(screen.queryByRole('button', { name: 'Stacked' })).toBeNull()
     expect(String(dataOf()[0].__category)).toContain(' · ')
+  })
+
+  it('rounds the axis top up to a readable figure', () => {
+    expect(niceCeiling(1_459_560_000_000)).toBe(1_500_000_000_000)
+    expect(niceCeiling(258)).toBe(300)
+    expect(niceCeiling(100)).toBe(100)
+  })
+
+  it('keeps an amount above a trillion on the axis, with room for its label', () => {
+    // An IDR total of Rp 1.22T was left out of the axis top, so its bar reached the edge and its label was cut.
+    render(<AnswerChart chart={{ type: 'bar', title: 'Dibayar per jenis rekening', x: 'jenis', y: 'metric_value' }} rows={[
+      { jenis: 'Tanpa rekening', metric_value: 1_216_300_000_000 },
+      { jenis: 'Rekening sendiri', metric_value: 215_510_000_000 },
+      { jenis: 'Rekening dipakai bersama', metric_value: 916_142_000 },
+    ]} />)
+    expect(screen.getByTestId('y-axis').getAttribute('data-domain')).toBe(JSON.stringify([0, 1_500_000_000_000]))
+  })
+
+  it('lists the series under the chart, one per line, instead of a legend inside it', () => {
+    render(<AnswerChart metric={{ additive: true }} chart={{ type: 'bar', title: 'Alert per status', x: 'status', y: 'metric_value', series: 'alasan' }} rows={[
+      { status: 'Terbukti fraud', alasan: 'Rekening penggantian dipakai 12 peserta berbeda', metric_value: 110 },
+      { status: 'Terbukti fraud', alasan: 'Penyedia ini rata-rata menagih 1,8x penyedia sejenis', metric_value: 60 },
+      { status: 'Belum diperiksa', alasan: 'Rekening penggantian dipakai 12 peserta berbeda', metric_value: 55 },
+      { status: 'Belum diperiksa', alasan: 'Penyedia ini rata-rata menagih 1,8x penyedia sejenis', metric_value: 95 },
+    ]} />)
+    expect(screen.queryByTestId('legend')).toBeNull()
+    const items = screen.getByTestId('chart-legend').querySelectorAll('li')
+    expect(items).toHaveLength(2)
+    expect(items[0].textContent).toBe('Rekening penggantian dipakai 12 peserta berbeda')
   })
 })
