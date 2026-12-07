@@ -352,3 +352,6 @@ class AskDataResponse(StrictModel):
     clarification: AskDataClarification | None = None
     presentation_tier: PresentationTier | None = None
     calculation: CalculationNote | None = None
+    # How the language model read the question (its first reading, what the checks sent back, the repaired reading), when the
+    # question was read by the model; for tracing a wrong answer to its reading. Holds no secrets: names, values and dates only.
+    reading: dict[str, Any] | None = None

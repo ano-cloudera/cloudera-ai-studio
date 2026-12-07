@@ -19,12 +19,13 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 logger = logging.getLogger(__name__)
 
 PROMPT = Path(__file__).resolve().parents[2] / "prompts" / "understanding.md"
 MAX_VALUES_SHOWN = 40
+RATIONALE_CHARS = 300
 
 
 class _Lenient(BaseModel):
@@ -49,7 +50,15 @@ class QueryIntent(_Lenient):
     limit: int | None = Field(default=None, description="How many rows when the question asks for a top or bottom N, else null.")
     language: Literal["id", "en"] = Field(default="en", description="The language of the question: id for Indonesian, en for English.")
     clarification: str = Field(default="", description="A short question back to the user, only when no metric fits.")
-    rationale: str = ""
+    # Bounded in the schema: a model that reasons inside this field (Qwen did, on a question it found ambiguous) otherwise writes
+    # until max_tokens and the JSON is cut. A server that decodes against the schema (vLLM) stops at the bound; a longer one from
+    # another model is cut here instead of failing the reading.
+    rationale: str = Field(default="", description="A few words on the choices, one sentence.", json_schema_extra={"maxLength": RATIONALE_CHARS})
+
+    @field_validator("rationale", mode="before")
+    @classmethod
+    def _short(cls, value: object) -> object:
+        return value[:RATIONALE_CHARS] if isinstance(value, str) else value
 
 
 def _time_keys(registry: Any, dataset: str) -> list[str]:
@@ -177,7 +186,16 @@ def check(intent: QueryIntent, ctx: Any, values: dict[tuple[str, str], list[str]
         if key in filtered:
             continue
         named = _named_values(question, values.get((dataset, key)) or [])
-        if named and (key in intent.breakdown or len(named) >= 2):
+        if len(named) == 1 and key in intent.breakdown:
+            others = [f"'{k}' (as {p!r})" for k, p in dimensions_named(question, ctx, dataset, supported) if k != key]
+            hint = f" The question names these dimensions by their name or synonyms: {', '.join(others)}." if others else ""
+            problems.append(
+                f"the question names {named[0]!r}, one value of '{key}', and the reading breaks down by '{key}', so every other value of "
+                f"'{key}' is listed beside it. When the question is about {named[0]!r} only, filter '{key}' to it and do not break down by "
+                f"'{key}' (one value is one row): break down by the dimension whose `name` or `synonyms` name the things the question "
+                f"compares or lists within {named[0]!r}, or by none when it asks for one figure.{hint}"
+            )
+        elif named and (key in intent.breakdown or len(named) >= 2):
             problems.append(
                 f"the question names {', '.join(repr(v) for v in named)}, which are values of '{key}', but there is no filter on '{key}', so every "
                 f"other value of '{key}' is included. If the question is about those values, add the filter (values copied exactly), keeping "
@@ -253,15 +271,21 @@ def _sanitise(intent: QueryIntent, ctx: Any, values: dict[tuple[str, str], list[
     return intent.model_copy(update={"breakdown": breakdown, "filters": filters, "period_start": period[0], "period_end": period[1], "by_month": by_month, "limit": limit}), notes
 
 
-def to_resolution(intent: QueryIntent, ctx: Any, notes: list[str]) -> dict[str, Any]:
-    """The intent as the resolution the workflow runs: the metric, the breakdown (the month first) and the intent itself."""
+def to_resolution(intent: QueryIntent, ctx: Any, notes: list[str], trace: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The intent as the resolution the workflow runs: the metric, the breakdown (the month first) and the intent itself.
+
+    `trace` is how the reading went (the model's first reading, what the checks sent back, the repaired reading), returned with
+    the answer so a wrong answer can be traced to the reading without the server logs."""
     if not intent.metric:
         text = intent.clarification or (
             "Metrik mana yang ingin Anda lihat? Sebutkan yang ingin diukur, misalnya volume atau tingkat keterlambatan."
             if intent.language == "id"
             else "Which measure would you like to see? Name what you want to measure."
         )
-        return {"status": "needs_clarification", "reason": "understanding", "question": text, "context_mode": "GOVERNED_SEMANTIC", "understanding": intent.model_dump()}
+        return {
+            "status": "needs_clarification", "reason": "understanding", "question": text, "context_mode": "GOVERNED_SEMANTIC",
+            "understanding": intent.model_dump(), "reading": trace,
+        }
     definition = ctx.metric_definition(intent.metric)
     dataset = str(definition.get("base_dataset") or "")
     time_key = None
@@ -279,6 +303,7 @@ def to_resolution(intent: QueryIntent, ctx: Any, notes: list[str]) -> dict[str, 
         "dimension_mismatch": [],
         "intent": payload,
         "context_mode": "GOVERNED_SEMANTIC",
+        "reading": trace,
     }
 
 
@@ -298,6 +323,21 @@ def _named_values(question: str, known: list[str]) -> list[str]:
     text = " ".join(_words(question))
     found = [v for v in known if re.search(rf"(?<![0-9a-z]){re.escape(' '.join(_words(v)))}(?![0-9a-z])", text) and _words(v)]
     return [v for v in found if not any(v != other and " ".join(_words(v)) in " ".join(_words(other)) for other in found)]
+
+
+def dimensions_named(question: str, ctx: Any, dataset: str, supported: list[str]) -> list[tuple[str, str]]:
+    """The dimensions the question names by their own name or one of their synonyms, as written in the published model ("rumah
+    sakit" for the provider). Only a hint put to the model with a problem it is asked to correct; it decides."""
+    text = f" {' '.join(_words(question))} "
+    found: list[tuple[str, str]] = []
+    for key in supported:
+        entry = _dimension_entry(ctx.registry, dataset, key, {})
+        for phrase in (str(entry["name"]), *entry.get("synonyms", [])):
+            words = " ".join(_words(phrase))
+            if words and f" {words} " in text:
+                found.append((key, phrase))
+                break
+    return found
 
 
 def unused_values(intent: QueryIntent, ctx: Any, values: dict[tuple[str, str], list[str]], question: str) -> list[tuple[str, str]]:
@@ -394,6 +434,19 @@ def drop_carried_filters(intent: QueryIntent, question: str, conversation: list[
     return intent.model_copy(update={"filters": kept}), notes
 
 
+REPAIR_ROUNDS = 2
+
+
+def _traced(intent: QueryIntent) -> dict[str, Any]:
+    return intent.model_dump()
+
+
+def _problems(intent: QueryIntent, ctx: Any, values: dict[tuple[str, str], list[str]], pinned_metric: str | None, question: str) -> list[str]:
+    problems = check(intent, ctx, values, pinned_metric=pinned_metric, question=question)
+    unquoted = period_problem(intent, question)
+    return [*problems, unquoted] if unquoted else problems
+
+
 async def understand(
     provider: Any,
     *,
@@ -419,21 +472,27 @@ async def understand(
         {"role": "user", "content": json.dumps(payload, ensure_ascii=False, default=str)},
     ]
     written = await provider.generate_structured(messages, QueryIntent, temperature=0.0, max_tokens=700)
+    trace: dict[str, Any] = {"first": _traced(written), "rounds": []}
     intent = with_exclusive_end(written)
-    problems = check(intent, ctx, values, pinned_metric=pinned_metric, question=question)
-    unquoted = period_problem(intent, question)
-    if unquoted:
-        problems.append(unquoted)
-    if problems:
+    # A correction can bring a new problem (a filter added while its dimension stays the breakdown, so one row is left): what the
+    # checks still find is sent back once more, never more than REPAIR_ROUNDS times, and what is still wrong after that is left out.
+    for _round in range(REPAIR_ROUNDS):
+        problems = _problems(intent, ctx, values, pinned_metric, question)
+        if not problems:
+            break
         logger.info("understanding_repair question=%r problems=%s", question[:160], problems)
         messages += [
             {"role": "assistant", "content": written.model_dump_json()},
             {"role": "user", "content": "These choices are not valid:\n- " + "\n- ".join(problems) + "\nReturn the corrected JSON, using only names and values from the catalog."},
         ]
         try:
-            intent = with_exclusive_end(await provider.generate_structured(messages, QueryIntent, temperature=0.0, max_tokens=700))
-        except Exception:  # noqa: BLE001 - the first reading is still checked below
+            written = await provider.generate_structured(messages, QueryIntent, temperature=0.0, max_tokens=700)
+        except Exception:  # noqa: BLE001 - the last reading is still checked below
+            trace["rounds"].append({"problems": problems, "failed": True})
             logger.warning("understanding_repair_failed")
+            break
+        trace["rounds"].append({"problems": problems, "reading": _traced(written)})
+        intent = with_exclusive_end(written)
     if pinned_metric and intent.metric != pinned_metric and pinned_metric in ctx.metrics:
         intent = intent.model_copy(update={"metric": pinned_metric})
     intent, notes = _sanitise(intent, ctx, values)
@@ -457,4 +516,4 @@ async def understand(
         question[:160], intent.metric, intent.breakdown, intent.by_month, [(f.dimension, f.values) for f in intent.filters],
         intent.period_start, intent.period_end, intent.language, notes,
     )
-    return to_resolution(intent, ctx, notes)
+    return to_resolution(intent, ctx, notes, trace)

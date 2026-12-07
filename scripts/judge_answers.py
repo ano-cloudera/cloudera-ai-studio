@@ -216,6 +216,10 @@ def run_conversation(ask: Callable[[str, str], dict[str, Any]], cases: dict[str,
             "answer": answer_text(response)[:8000],
             "rows": ((response.get("data") or {}).get("rows") or [])[:10],
             "steps": (response.get("calculation") or {}).get("steps") or [],
+            # What the query really was and how the model read the question, so a failure can be traced without server logs.
+            "calculation": {k: (response.get("calculation") or {}).get(k) for k in ("metric", "breakdown", "filters", "period", "scope")},
+            "reading": response.get("reading"),
+            "sql": response.get("governed_sql"),
         })
     passed = sum(1 for t in turns if t["passed"])
     return {"name": cases.get("name"), "session": session, "passed": passed, "total": len(turns), "turns": turns}

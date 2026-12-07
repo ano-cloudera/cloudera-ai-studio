@@ -304,14 +304,14 @@ def test_rows_without_a_name_are_noted_instead_of_ranked() -> None:
 
 def test_a_period_the_question_does_not_name_is_sent_back_and_then_left_out(ctx) -> None:
     invented = {"metric": "total_volume", "period_words": "", "period_start": "2026-11-01", "period_end": "2026-11-30", "language": "id"}
-    model = Model(invented, invented)
+    model = Model(invented, invented, invented)
     resolution = _understand(ctx, model, "Terminal mana yang volumenya paling besar?")
-    assert len(model.sent) == 2 and "period_words" in model.sent[1][-1]["content"]
+    assert len(model.sent) == 3 and "period_words" in model.sent[1][-1]["content"]  # sent back twice, then left out
     assert resolution["intent"]["period_start"] is None and resolution["intent"]["period_end"] is None
     assert any("periode" in note.lower() for note in resolution["intent"]["notes"])
     # Words copied from somewhere else do not count either.
     copied = {**invented, "period_words": "November 2026"}
-    assert _understand(ctx, Model(copied, copied), "Terminal mana yang volumenya paling besar?")["intent"]["period_start"] is None
+    assert _understand(ctx, Model(copied, copied, copied), "Terminal mana yang volumenya paling besar?")["intent"]["period_start"] is None
 
 
 def test_a_period_quoted_from_the_question_is_kept(ctx) -> None:
@@ -323,9 +323,9 @@ def test_a_period_quoted_from_the_question_is_kept(ctx) -> None:
 
 def test_one_named_value_left_unfiltered_is_sent_back_and_noted_when_it_stays_out(ctx) -> None:
     ignored = {"metric": "tingkat_keterlambatan", "breakdown": ["fuel_terminal"], "language": "id"}
-    model = Model(ignored, ignored)
+    model = Model(ignored, ignored, ignored)
     resolution = _understand(ctx, model, "Keterlambatan di Papua Maluku per terminal")
-    assert len(model.sent) == 2 and "'Papua Maluku'" in model.sent[1][-1]["content"]
+    assert len(model.sent) == 3 and "'Papua Maluku'" in model.sent[1][-1]["content"]
     assert any("Papua Maluku" in note for note in resolution["intent"]["notes"])
     fixed = {**ignored, "filters": [{"dimension": "regional", "values": ["Papua Maluku"]}]}
     resolution = _understand(ctx, Model(ignored, fixed), "Keterlambatan di Papua Maluku per terminal")
@@ -334,3 +334,21 @@ def test_one_named_value_left_unfiltered_is_sent_back_and_noted_when_it_stays_ou
     model = Model(ignored)
     _understand(ctx, model, "Keterlambatan di Kalimantan per terminal")
     assert len(model.sent) == 1
+
+
+def test_a_correction_that_leaves_one_row_is_checked_again(ctx) -> None:
+    # "Bandingkan ... antar terminal Papua Maluku": the model first breaks down by the group itself; told so, it adds the filter but
+    # keeps the group as the breakdown (one row). That correction is checked too and sent back, so the terminals are compared.
+    question = "Bandingkan keterlambatan antar terminal Papua Maluku"
+    by_group = {"metric": "tingkat_keterlambatan", "breakdown": ["regional"], "language": "id"}
+    one_row = {**by_group, "filters": [{"dimension": "regional", "values": ["Papua Maluku"]}]}
+    right = {**one_row, "breakdown": ["fuel_terminal"]}
+    model = Model(by_group, one_row, right)
+    resolution = _understand(ctx, model, question)
+    assert len(model.sent) == 3
+    assert "do not break down by 'regional'" in model.sent[1][-1]["content"]
+    assert "'fuel_terminal' (as" in model.sent[1][-1]["content"]  # the dimension the question names, from the model's own names
+    assert "single row" in model.sent[2][-1]["content"]
+    assert resolution["intent"]["breakdown"] == ["fuel_terminal"]
+    assert resolution["intent"]["filters"] == [{"dimension": "regional", "values": ["Papua Maluku"]}]
+    assert [len(r["problems"]) > 0 for r in resolution["reading"]["rounds"]] == [True, True]

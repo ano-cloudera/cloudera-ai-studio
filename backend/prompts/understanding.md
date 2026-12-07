@@ -13,7 +13,7 @@ Return JSON with:
 - `breakdown`: the dimension `key`s the question groups, ranks or compares by, from that metric's `breakdowns`.
 - `by_month`: true when the question asks for a trend, a monthly split or how something moved over time.
 - `filters`: the dimension values the question limits itself to, as `{"dimension": key, "values": [...]}`.
-- `period_words`: the words of `question` that name a time (a month, a year, a date, "bulan ini", "last quarter"), copied exactly as written. Empty when the question names no time; then the period is null.
+- `period_words`: the words of `question` that name a time on the calendar (a month, a year, a date, a quarter, "bulan ini", "last quarter"), copied exactly as written. Words about the order of steps in a process ("setelah diinvestigasi", "sebelum dibayar", "after approval") say which records are counted, not when: they are not a period. Empty when the question names no calendar time; then the period is null.
 - `period_start`, `period_end`: the period the question is about, as YYYY-MM-DD; `period_end` is the last day of the period and is part of it (for October 2026: 2026-10-01 and 2026-10-31). Null when no period is named.
 - `sort`: "asc" when the question asks for the lowest, least or worst-performing on the low side, else "desc".
 - `limit`: N for a "top N" or "bottom N" question, else null.

@@ -1160,6 +1160,7 @@ class ChatService:
             semantic_runtime=self._runtime_meta,
             context_mode=context_mode if context_mode in {"RAW_TABLE", "GOVERNED_SEMANTIC"} else None,
             calculation=calculation,
+            reading=resolution.get("reading") if isinstance(resolution.get("reading"), dict) else None,
         )
         return attach_presentation_tier(
             response,
