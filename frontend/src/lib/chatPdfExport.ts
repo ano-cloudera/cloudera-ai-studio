@@ -1,9 +1,9 @@
 import { formatBusinessLabel, formatMonthBucket, rememberColumnLabels } from './businessPresentation'
 import { jsPDF } from 'jspdf'
 import autoTable from 'jspdf-autotable'
-import type { ChatResponse } from '../types/api'
+import type { ChatResponse, CitationRecord } from '../types/api'
 import type { StoredMessage } from './chatSessions'
-import { formatAnswerParagraphs } from './answerFormatting'
+import { answerBlocks } from './answerFormatting'
 import { answerPresentation } from './governedEvidence'
 
 const A4_WIDTH_MM = 210
@@ -85,6 +85,7 @@ function formatStrategyLabel(strategy: string): string {
     clarification: 'Clarification',
     unsupported: 'Unsupported',
     agent: 'Agent analysis',
+    rag: 'Dokumen',
   }
   return labels[strategy] ?? strategy.replace(/_/g, ' ')
 }
@@ -249,6 +250,33 @@ function drawUserTurn(
   cursor.y = boxTop + boxHeight + GAP_MD
 }
 
+/** Markdown emphasis and bullets as plain text: the PDF font has no inline bold, and "- " reads as a bullet. */
+function plainLine(line: string): string {
+  return line
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/__(.+?)__/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/^\s*[-*]\s+/, '• ')
+    .trim()
+}
+
+function drawAnswerTable(pdf: jsPDF, cursor: PdfCursor, header: string[], rows: string[][], drawRunningHeader: () => void): void {
+  ensureSpace(pdf, cursor, 18, drawRunningHeader)
+  autoTable(pdf, {
+    startY: cursor.y,
+    margin: { left: MARGIN_MM, right: MARGIN_MM, bottom: TABLE_BOTTOM_MARGIN_MM },
+    tableWidth: CONTENT_WIDTH_MM,
+    head: [header.map(plainLine)],
+    body: rows.map(row => header.map((_, index) => plainLine(row[index] ?? ''))),
+    theme: 'grid',
+    styles: { font: 'helvetica', fontSize: 8, cellPadding: 2.2, textColor: SLATE, lineColor: LINE, lineWidth: 0.12, overflow: 'linebreak', valign: 'middle' },
+    headStyles: { fillColor: INK, textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 8 },
+    alternateRowStyles: { fillColor: [252, 252, 253] },
+  })
+  cursor.y = ((pdf as JsPdfWithAutoTable).lastAutoTable?.finalY ?? cursor.y) + GAP_MD
+}
+
+/** The answer as it reads on screen: sub-headings, paragraphs, lists one item per line, and its tables drawn as tables. */
 function drawProseBlocks(
   pdf: jsPDF,
   cursor: PdfCursor,
@@ -257,19 +285,51 @@ function drawProseBlocks(
   drawRunningHeader: () => void,
   emphasisFirst = false,
 ): void {
-  const paragraphs = formatAnswerParagraphs(text, { omitTables })
-  paragraphs.forEach((paragraph, index) => {
-    drawBodyText(
-      pdf,
-      cursor,
-      paragraph,
-      {
-        fontSize: emphasisFirst && index === 0 ? 10.5 : 9.5,
-        bold: emphasisFirst && index === 0,
-      },
-      drawRunningHeader,
-    )
+  let first = true
+  for (const block of answerBlocks(text, { omitTables })) {
+    if (block.kind === 'heading') {
+      ensureSpace(pdf, cursor, MIN_BLOCK_MM, drawRunningHeader)
+      cursor.y += GAP_XS
+      drawBodyText(pdf, cursor, plainLine(block.text), { fontSize: 10, bold: true, color: INK }, drawRunningHeader)
+      continue
+    }
+    if (block.kind === 'table') {
+      drawAnswerTable(pdf, cursor, block.header, block.rows, drawRunningHeader)
+      continue
+    }
+    const lines = block.text.split('\n').map(plainLine).filter(Boolean)
+    const list = lines.length > 1 && lines.every(line => line.startsWith('• ') || /^\d+[.)]\s/.test(line))
+    if (list) {
+      for (const line of lines) drawBodyText(pdf, cursor, line, { fontSize: 9.5, indent: 3 }, drawRunningHeader)
+    } else {
+      const emphasis = emphasisFirst && first
+      drawBodyText(pdf, cursor, lines.join(' '), { fontSize: emphasis ? 10.5 : 9.5, bold: emphasis }, drawRunningHeader)
+    }
+    first = false
+  }
+}
+
+/** The documents an answer quotes, once each with the pages it cites, so a reader can open the SOP at the right page. */
+export function citedSources(citations: CitationRecord[] | null | undefined): string[] {
+  const pages = new Map<string, Set<number>>()
+  for (const cite of citations ?? []) {
+    const name = cite.filename?.trim() || 'Dokumen'
+    const set = pages.get(name) ?? new Set<number>()
+    if (cite.page_number != null && cite.page_number > 0) set.add(cite.page_number)
+    pages.set(name, set)
+  }
+  return [...pages.entries()].map(([name, set]) => {
+    const sorted = [...set].sort((a, b) => a - b)
+    return sorted.length ? `${name}, halaman ${sorted.join(', ')}` : name
   })
+}
+
+function drawSources(pdf: jsPDF, cursor: PdfCursor, response: ChatResponse, drawRunningHeader: () => void): void {
+  const sources = citedSources(response.citations)
+  if (!sources.length) return
+  ensureSpace(pdf, cursor, MIN_BLOCK_MM, drawRunningHeader)
+  drawSectionLabel(pdf, cursor, 'Sumber')
+  drawBulletList(pdf, cursor, sources, drawRunningHeader)
 }
 
 function drawMetaLine(pdf: jsPDF, cursor: PdfCursor, response: ChatResponse, drawRunningHeader: () => void): void {
@@ -278,7 +338,7 @@ function drawMetaLine(pdf: jsPDF, cursor: PdfCursor, response: ChatResponse, dra
     presentation.title,
     response.status,
     formatStrategyLabel(response.strategy),
-    `${response.data.row_count.toLocaleString('id-ID')} baris`,
+    response.data.row_count > 0 ? `${response.data.row_count.toLocaleString('id-ID')} baris` : '',
   ].filter(Boolean)
   ensureSpace(pdf, cursor, 8, drawRunningHeader)
   pdf.setFillColor(248, 250, 252)
@@ -484,6 +544,7 @@ async function drawAssistantTurn(
     drawBulletList(pdf, cursor, response.answer.business_implications, drawRunningHeader)
   }
   drawCaveats(pdf, cursor, response.answer.caveats, drawRunningHeader)
+  drawSources(pdf, cursor, response, drawRunningHeader)
   drawTurnRule(pdf, cursor)
 }
 

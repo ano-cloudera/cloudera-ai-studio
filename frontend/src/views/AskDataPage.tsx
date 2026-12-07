@@ -674,6 +674,13 @@ export function AskDataPage() {
                             : undefined
                         }
                         onViewRagSources={() => setRagSourcesResponse(message.response ?? null)}
+                        onDownloadPdf={
+                          // A document answer has no Analysis Workspace (whose Export PDF saves a data report), so it is saved from here.
+                          message.response && isRagResponse(message.response) && message.response.status === 'SUCCESS'
+                            ? () => void downloadReport(message.response!.request_id)
+                            : undefined
+                        }
+                        downloadingPdf={downloadingPdf}
                         onOpenWorkspace={
                           appConfig.analysisReportPanel &&
                           message.response &&
@@ -868,6 +875,8 @@ function StructuredAnswer({
   clarificationDisabled = false,
   reportArtifact,
   onOpenWorkspace,
+  onDownloadPdf,
+  downloadingPdf = false,
 }: {
   response: ChatResponse
   processSnapshot?: ProcessSnapshot
@@ -880,6 +889,9 @@ function StructuredAnswer({
   clarificationDisabled?: boolean
   reportArtifact?: { title: string; active: boolean; onOpen: () => void }
   onOpenWorkspace?: () => void
+  /** Saves this answer alone as a PDF (the question, the answer with its tables, and the sources with their pages). */
+  onDownloadPdf?: () => void
+  downloadingPdf?: boolean
 }) {
   rememberColumnLabels(response.data.column_labels)
   const presentation = answerPresentation(response)
@@ -1130,6 +1142,8 @@ function StructuredAnswer({
           enableFeedback
           variant="inline"
           metadataClassName="answer-response-metadata"
+          onDownloadPdf={expandForExport ? undefined : onDownloadPdf}
+          downloadingPdf={downloadingPdf}
         />
       </div>
     )
@@ -1367,6 +1381,8 @@ function StructuredAnswer({
           enableFeedback
           variant="inline"
           metadataClassName="answer-response-metadata"
+          onDownloadPdf={expandForExport ? undefined : onDownloadPdf}
+          downloadingPdf={downloadingPdf}
         />
       </div>
     </div>

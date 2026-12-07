@@ -76,3 +76,16 @@ describe('chart pairing', () => {
     expect(assistantChartNode(answer('x', true), nodes, 1)).toBe(nodes[1])
   })
 })
+
+describe('sources of a document answer', () => {
+  it('names each document once with the pages it cites, in order', async () => {
+    const { citedSources } = await import('./chatPdfExport')
+    expect(
+      citedSources([
+        { document_id: 'd1', filename: 'SOP_Investigasi_Fraud_Klaim.pdf', page_number: 2, chunk_id: 'a', snippet: '', score: 1 },
+        { document_id: 'd1', filename: 'SOP_Investigasi_Fraud_Klaim.pdf', page_number: 1, chunk_id: 'b', snippet: '', score: 1 },
+        { document_id: 'd2', filename: 'Ketentuan_Polis.pdf', page_number: null, chunk_id: 'c', snippet: '', score: 1 },
+      ]),
+    ).toEqual(['SOP_Investigasi_Fraud_Klaim.pdf, halaman 1, 2', 'Ketentuan_Polis.pdf'])
+  })
+})
