@@ -670,8 +670,6 @@ export function AskDataPage() {
                                 title: reportSectionTitle(message.response),
                                 active: activeReportSectionId === message.response.request_id,
                                 onOpen: () => openReportSection(message.response!.request_id),
-                                onDownload: () => void downloadReport(message.response!.request_id),
-                                downloading: downloadingPdf,
                               }
                             : undefined
                         }
@@ -880,7 +878,7 @@ function StructuredAnswer({
   onFollowUp?: (question: string) => void
   onViewRagSources?: () => void
   clarificationDisabled?: boolean
-  reportArtifact?: { title: string; active: boolean; onOpen: () => void; onDownload?: () => void; downloading?: boolean }
+  reportArtifact?: { title: string; active: boolean; onOpen: () => void }
   onOpenWorkspace?: () => void
 }) {
   rememberColumnLabels(response.data.column_labels)
@@ -1114,8 +1112,6 @@ function StructuredAnswer({
           subtitle={isRagResponse(response) ? 'Sources' : appConfig.reportDocumentLabel}
           active={reportArtifact!.active}
           onOpen={reportArtifact!.onOpen}
-          onDownload={expandForExport ? undefined : reportArtifact!.onDownload}
-          downloading={reportArtifact!.downloading}
         />
         {isRagResponse(response) && ragCitationCount(response) > 0 ? (
           <button
@@ -1332,8 +1328,6 @@ function StructuredAnswer({
           subtitle={appConfig.reportDocumentLabel}
           active={reportArtifact.active}
           onOpen={reportArtifact.onOpen}
-          onDownload={expandForExport ? undefined : reportArtifact.onDownload}
-          downloading={reportArtifact.downloading}
         />
       )}
 

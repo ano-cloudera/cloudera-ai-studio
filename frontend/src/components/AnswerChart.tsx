@@ -18,10 +18,11 @@ const COLORS = ['#FF5A14', '#5351F6', '#3779D6', '#17113F']
 /** A share of the whole can have up to six slices: the four brand colours, then lighter orange and indigo. */
 const PIE_COLORS = [...COLORS, '#FFA47A', '#A9A8FB']
 const tick = { fontSize: GRAPHIC_FONT, fill: '#64748B' }
-const CHART_MARGIN_DENSE_BOTTOM = 88
-const CHART_MARGIN_DENSE_BOTTOM_EMBEDDED = 44
-const CHART_MARGIN_DEFAULT_BOTTOM = 52
-const CHART_MARGIN_DEFAULT_BOTTOM_EMBEDDED = 32
+// The legend is a list under the chart, so the bottom margin only holds the axis labels (the angled ones need more).
+const CHART_MARGIN_DENSE_BOTTOM = 24
+const CHART_MARGIN_DENSE_BOTTOM_EMBEDDED = 12
+const CHART_MARGIN_DEFAULT_BOTTOM = 8
+const CHART_MARGIN_DEFAULT_BOTTOM_EMBEDDED = 4
 /** Extra headroom above tallest bar/line so values do not touch the chart top. */
 const Y_AXIS_HEADROOM = 1.2
 
