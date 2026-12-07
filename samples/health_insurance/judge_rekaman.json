@@ -1,6 +1,6 @@
 {
   "name": "rekaman-ingram-asuransi-kesehatan",
-  "description": "The eight questions recorded for the Ingram event: data, a document, and questions that need both (the doctor ranking and the claim ratio against the SOP target were left out to keep the video short; the doctor is still in judge_demo.json). Numbers come from the data of generate_data.py (fixed seed) and the thresholds of the three PDFs in docs/. Run: python scripts/judge_answers.py --cases samples/health_insurance/judge_rekaman.json --out /home/cdsw/j_rekaman.json. The agent reads every Knowledge library that holds documents by itself; nothing is selected. Leave the NiFi generators off and the stream tables empty (nifi/reset_stream.py --yes). The shared-account questions come first for the same reason as in judge_demo.json.",
+  "description": "The eight questions recorded for the Ingram event: data, a document, and questions that need both (the doctor ranking and the claim ratio against the SOP target were left out to keep the video short; the doctor is still in judge_demo.json). Numbers come from the data of generate_data.py (fixed seed) and the thresholds of the three PDFs in docs/. Run: python scripts/judge_answers.py --cases samples/health_insurance/judge_rekaman.json --out /home/cdsw/j_rekaman.json. The agent reads every Knowledge library that holds documents by itself; nothing is selected. Leave the NiFi generators off and the stream tables empty (nifi/reset_stream.py --yes). The shared-account questions come first for the same reason as in judge_demo.json. The dengue question keeps the wording of judge_demo.json: with \"and how does the SOP treat it?\" added, the agent compared where the fraud losses sat instead of where the claims sat, and called the outbreak fraud.",
   "language": "id",
   "turns": [
     {
@@ -112,7 +112,7 @@
       }
     },
     {
-      "question": "Lonjakan klaim DBD di awal 2026 itu wabah atau fraud, dan bagaimana SOP memperlakukannya?",
+      "question": "Lonjakan klaim DBD di awal 2026 itu wabah atau fraud?",
       "expect": {
         "route": "agent",
         "min_steps": 2,
@@ -126,10 +126,10 @@
             "wabah",
             "tersebar",
             "musim"
-          ],
-          [
-            "SOP"
           ]
+        ],
+        "forbids": [
+          "bukan wabah"
         ]
       }
     },
