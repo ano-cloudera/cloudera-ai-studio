@@ -23,6 +23,18 @@ _THOUSANDS_COMMA = re.compile(r"^\d{1,3}(?:,\d{3})+$")
 _THOUSANDS_DOT = re.compile(r"^\d{1,3}(?:\.\d{3})+$")
 MAX_PAIRWISE_ROWS = 30
 _SCALES = (1e3, 1e6, 1e9, 1e12)  # "19,75 miliar" for 19,753,449,000
+# The word after a figure that multiplies it: "1,3 juta" is 1,300,000, not 1.3. Without it a ratio of 1,328 written as
+# "1,3 juta kali" passed the check, because 1.3 happened to be close to another figure.
+_SCALE_WORDS = {
+    "ribu": 1e3, "rb": 1e3, "thousand": 1e3, "k": 1e3,
+    "juta": 1e6, "jt": 1e6, "million": 1e6, "mn": 1e6,
+    "miliar": 1e9, "milyar": 1e9, "billion": 1e9, "bn": 1e9,
+    "triliun": 1e12, "trillion": 1e12,
+}
+_SCALE_AFTER = re.compile(r"\s*([A-Za-z]+)")
+# A ratio whose denominator counts distinct things (claims per practice day): the days of all groups together are not
+# the sum of each group's days, so the value over everyone is not a yardstick for one group.
+_PER_DISTINCT = re.compile(r"/\s*(?:NULLIF\s*\(\s*)?COUNT\s*\(\s*DISTINCT\b", re.IGNORECASE)
 
 
 def strip_calculation_label(text: str) -> str:
@@ -116,13 +128,17 @@ def allowed_figures(rows: list[dict[str, Any]], question: str, extras: list[floa
                 if b:
                     allowed.add((a - b) / abs(b) * 100)
                     allowed.add(a / b * 100)
+                    allowed.add(a / b)  # "1.328 kali": the ratios the analyst is given in `computed`
                     allowed.add(a / b)
         allowed.update(values[i] - values[i + 1] for i in range(len(values) - 1))
-    for token in _NUMBER.findall(question or ""):
+    for match in _NUMBER.finditer(question or ""):
         try:
-            allowed.update(_candidates(token)[0])
+            candidates = _candidates(match.group(0))[0]
         except ValueError:
             continue
+        scale, _ = _scale_after(question, match.end())
+        allowed.update(candidates)
+        allowed.update(c * scale for c in candidates)  # "Rp 30 juta" in a document is 30,000,000
     return allowed
 
 
@@ -176,21 +192,62 @@ def unverified_figures(texts: list[str], rows: list[dict[str, Any]], question: s
     return figures_outside(texts, allowed_figures(rows, question, extras))
 
 
+def _scale_after(text: str, end: int) -> tuple[float, str]:
+    """The multiplier written right after a figure ("juta", "miliar", "billion") and the word, or 1 and ""."""
+    match = _SCALE_AFTER.match(text, end)
+    if not match:
+        return 1.0, ""
+    word = match.group(1)
+    scale = _SCALE_WORDS.get(word.lower())
+    return (scale, word) if scale else (1.0, "")
+
+
 def figures_outside(texts: list[str], allowed: set[float]) -> list[str]:
-    """Figures written in the texts that are in none of the allowed figures (within the rounding they are written with)."""
+    """Figures written in the texts that are in none of the allowed figures (within the rounding they are written with).
+    A figure followed by a scale word is checked at its full size."""
     found: list[str] = []
     for text in texts:
-        for token in _NUMBER.findall(text or ""):
+        for match in _NUMBER.finditer(text or ""):
+            token = match.group(0)
             try:
                 candidates, decimals = _candidates(token)
             except ValueError:
                 continue
-            if not _worth_checking(token, candidates, decimals):
+            scale, word = _scale_after(text, match.end())
+            if not _worth_checking(token, candidates, decimals) and scale == 1.0:
                 continue
-            tolerance = 0.5 * 10 ** (-decimals) + 1e-9
-            if not any(abs(c - a) <= tolerance for c in candidates for a in allowed) and token not in found:
-                found.append(token)
+            whole = float(re.sub(r"[.,]", "", token)) if _THOUSANDS_DOT.match(token) or _THOUSANDS_COMMA.match(token) else None
+
+            def tolerance(candidate: float) -> float:
+                # "1.328" read as a thousand is a whole number: it is rounded to the unit, not to three decimals.
+                places = 0 if whole is not None and candidate == whole else decimals
+                return (0.5 * 10 ** (-places) + 1e-9) * scale
+
+            shown = f"{token} {word}" if word else token
+            if not any(abs(c * scale - a) <= tolerance(c) for c in candidates for a in allowed) and shown not in found:
+                found.append(shown)
     return found
+
+
+def sentences_with(texts: list[str], figures: list[str]) -> list[str]:
+    """The texts that state one of `figures`."""
+    return [text for text in texts if any(_states(text, figure) for figure in figures)]
+
+
+def _states(text: str, figure: str) -> bool:
+    return bool(re.search(r"(?<![\w.,])" + re.escape(figure) + r"(?![\w])", text or "", re.IGNORECASE))
+
+
+def overall_is_yardstick(definition: dict[str, Any] | None, overall: float | None, values: list[float]) -> bool:
+    """Whether the metric over everyone can be compared with each group. Not when the metric divides by a count of distinct
+    things and the overall lies outside every group: "claims per practice day" over all doctors is the claims of a whole
+    day (588), and "all 200 doctors are below the overall" says nothing about any of them."""
+    if overall is None or not values:
+        return True
+    expression = str((definition or {}).get("expression") or "")
+    if not _PER_DISTINCT.search(expression):
+        return True
+    return min(values) <= overall <= max(values)
 
 
 def review_answer(
@@ -211,6 +268,10 @@ def review_answer(
     insights = [item for item in (strip_calculation_label(i) for i in analysis.insights) if item]
     detailed = strip_calculation_label(analysis.detailed_analysis) if analysis.detailed_analysis else ""
     bad = unverified_figures([analysis.direct_answer, summary, *insights, detailed], rows, question, extra_figures)
+    # An insight is a side remark: one that states a figure nobody can work out from the result is dropped, not warned about.
+    dropped = sentences_with(insights, bad)
+    insights = [item for item in insights if item not in dropped]
+    bad = unverified_figures([analysis.direct_answer, summary, detailed], rows, question, extra_figures) if dropped else bad
     warnings = [
         (
             f"Angka {token} pada ringkasan tidak ada di hasil dan tidak dapat diturunkan darinya, jadi gunakan dengan hati-hati."

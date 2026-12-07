@@ -1035,9 +1035,14 @@ def build_workflow(deps: WorkflowDependencies):
                 question=str(state.get("question") or ""),
             )
         if len(rows) > 1 and state.get("reference_sql"):
-            update["overall_value"] = await answer_context.overall_value(
-                executor=deps.query_executor, state=state, sql=state["reference_sql"]
-            )
+            overall = await answer_context.overall_value(executor=deps.query_executor, state=state, sql=state["reference_sql"])
+            from app.ask_data.answer_checks import _as_float, overall_is_yardstick
+
+            shown = [v for v in (_as_float(row.get("metric_value")) for row in rows) if v is not None]
+            if overall_is_yardstick(resolution.get("definition") if isinstance(resolution.get("definition"), dict) else None, overall, shown):
+                update["overall_value"] = overall
+            else:
+                logger.info("overall_value_not_a_yardstick metric=%s overall=%s", resolution.get("metric"), overall)
         # COUNT over a period the data does not hold returns one row of 0: that is no data, not a zero.
         outside = answer_context.period_outside_coverage(str(state.get("question") or ""), update.get("data_coverage"))
         only_zeros = bool(rows) and all(

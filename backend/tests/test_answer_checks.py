@@ -54,7 +54,7 @@ def test_the_overall_value_and_what_follows_from_it_may_be_quoted() -> None:
 def test_a_figure_spoken_in_billions_or_as_a_ratio_is_derivable() -> None:
     rows = [{"channel": "App", "revenue": 19753449000}, {"channel": "Website", "revenue": 13042320000}]
     assert unverified_figures(["App menghasilkan 19,75 miliar, hampir 1,5 kali lipat dari Website."], rows) == []
-    assert unverified_figures(["App menghasilkan 25,50 miliar."], rows) == ["25,50"]
+    assert unverified_figures(["App menghasilkan 25,50 miliar."], rows) == ["25,50 miliar"]
 
 
 def test_comparisons_are_worked_out_by_code_for_the_answer_to_quote() -> None:
@@ -120,3 +120,32 @@ def test_the_analyst_sections_are_laid_out_and_figure_checked_like_the_rest() ->
     assert reviewed.detailed_analysis.startswith("### Penjelasan Detail") and "### Temuan Utama\n\n- Satu grup" in reviewed.detailed_analysis
     assert reviewed.analysis_sections == []
     assert any("98,76" in w or "98.76" in w for w in warnings) and not any("23,14" in w or "23.14" in w for w in warnings)
+
+
+def test_a_figure_with_a_scale_word_is_checked_at_its_full_size() -> None:
+    # The answer wrote "1,3 juta kali lipat" for 1,216.3 billion against 916 million (1,328 times): 1.3 alone was close to
+    # another figure, so it passed.
+    rows = [
+        {"jenis": "Tanpa rekening", "metric_value": 1_216_300_000_000},
+        {"jenis": "Rekening sendiri", "metric_value": 215_510_000_000},
+        {"jenis": "Rekening dipakai bersama", "metric_value": 916_142_000},
+    ]
+    assert unverified_figures(["Selisih lebih dari 1,3 juta kali lipat."], rows) == ["1,3 juta"]
+    assert unverified_figures(["Rp 916 juta ke rekening bersama, sekitar 1.328 kali lebih kecil dari yang terbesar."], rows) == []
+    assert unverified_figures(["Batas SOP Rp 30 juta."], rows, "SOP: klaim di atas Rp 30 juta boleh ditambah 3 hari kerja") == []
+
+
+def test_an_insight_with_a_figure_nobody_can_work_out_is_dropped_not_warned_about() -> None:
+    rows = [{"jenis": "A", "metric_value": 1_216_300_000_000}, {"jenis": "B", "metric_value": 916_142_000}]
+    answer = _answer("Total ke rekening bersama Rp 916 juta.", insights=["Selisih lebih dari 1,3 juta kali lipat.", "B adalah kategori terkecil."])
+    cleaned, warnings = review_answer(answer, rows=rows, question="berapa total", language="id")
+    assert cleaned.insights == ["B adalah kategori terkecil."] and warnings == []
+
+
+def test_the_overall_of_a_per_distinct_ratio_is_no_yardstick_when_it_lies_outside_every_group() -> None:
+    from app.ask_data.answer_checks import overall_is_yardstick
+
+    per_day = {"expression": "COUNT(*) * 1.0 / NULLIF(COUNT(DISTINCT tanggal_masuk), 0)"}
+    assert not overall_is_yardstick(per_day, 588.48, [20.91, 12.3, 1.44])
+    assert overall_is_yardstick(per_day, 10.0, [20.91, 12.3, 1.44])  # inside the groups: a fair comparison
+    assert overall_is_yardstick({"expression": "SUM(x) * 100.0 / NULLIF(SUM(y), 0)"}, 99.0, [20.0, 30.0])
