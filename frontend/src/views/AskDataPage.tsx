@@ -675,8 +675,9 @@ export function AskDataPage() {
                         }
                         onViewRagSources={() => setRagSourcesResponse(message.response ?? null)}
                         onDownloadPdf={
-                          // A document answer has no Analysis Workspace (whose Export PDF saves a data report), so it is saved from here.
-                          message.response && isRagResponse(message.response) && message.response.status === 'SUCCESS'
+                          // Shown only when the answer has no Analysis Workspace (whose Export PDF saves it): a document answer, or an
+                          // agent answer from the documents alone.
+                          message.response && message.response.status === 'SUCCESS'
                             ? () => void downloadReport(message.response!.request_id)
                             : undefined
                         }
@@ -1142,7 +1143,7 @@ function StructuredAnswer({
           enableFeedback
           variant="inline"
           metadataClassName="answer-response-metadata"
-          onDownloadPdf={expandForExport ? undefined : onDownloadPdf}
+          onDownloadPdf={expandForExport || reportArtifact || onOpenWorkspace ? undefined : onDownloadPdf}
           downloadingPdf={downloadingPdf}
         />
       </div>
@@ -1381,7 +1382,7 @@ function StructuredAnswer({
           enableFeedback
           variant="inline"
           metadataClassName="answer-response-metadata"
-          onDownloadPdf={expandForExport ? undefined : onDownloadPdf}
+          onDownloadPdf={expandForExport || reportArtifact || onOpenWorkspace ? undefined : onDownloadPdf}
           downloadingPdf={downloadingPdf}
         />
       </div>

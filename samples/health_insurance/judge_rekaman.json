@@ -1,47 +1,158 @@
 {
   "name": "rekaman-ingram-asuransi-kesehatan",
-  "description": "The ten questions recorded for the Ingram event: data, a document, and questions that need both. Numbers come from the data of generate_data.py (fixed seed) and the thresholds of the three PDFs in docs/. Run: python scripts/judge_answers.py --cases samples/health_insurance/judge_rekaman.json --out /home/cdsw/j_rekaman.json. The agent reads every Knowledge library that holds documents by itself; nothing is selected. Leave the NiFi generators off and the stream tables empty (nifi/reset_stream.py --yes). The shared-account questions come first for the same reason as in judge_demo.json.",
+  "description": "The eight questions recorded for the Ingram event: data, a document, and questions that need both (the doctor ranking and the claim ratio against the SOP target were left out to keep the video short; the doctor is still in judge_demo.json). Numbers come from the data of generate_data.py (fixed seed) and the thresholds of the three PDFs in docs/. Run: python scripts/judge_answers.py --cases samples/health_insurance/judge_rekaman.json --out /home/cdsw/j_rekaman.json. The agent reads every Knowledge library that holds documents by itself; nothing is selected. Leave the NiFi generators off and the stream tables empty (nifi/reset_stream.py --yes). The shared-account questions come first for the same reason as in judge_demo.json.",
   "language": "id",
   "turns": [
     {
       "question": "Berapa nilai klaim yang ditandai alert fraud pada Oktober 2026?",
-      "expect": {"route": "data", "metric": ["nilai_klaim_beralert"], "numbers_any": [[4411945000], [4.41], [4.4]]}
-    },
-    {
-      "question": "Dokter mana yang rata-rata klaim per hari praktiknya paling tinggi?",
-      "expect": {"route": "data", "metric": ["klaim_per_hari_praktik"], "first_row": "DR-00025", "numbers": [20.91], "mentions": ["DR-00025"]}
+      "expect": {
+        "route": "data",
+        "metric": [
+          "nilai_klaim_beralert"
+        ],
+        "numbers_any": [
+          [
+            4411945000
+          ],
+          [
+            4.41
+          ],
+          [
+            4.4
+          ]
+        ]
+      }
     },
     {
       "question": "Berapa total klaim dibayar ke rekening yang dipakai bersama?",
-      "expect": {"route": "data", "metric": ["total_dibayar"], "numbers_any": [[916142000], [916.1], [916]]}
+      "expect": {
+        "route": "data",
+        "metric": [
+          "total_dibayar"
+        ],
+        "numbers_any": [
+          [
+            916142000
+          ],
+          [
+            916.1
+          ],
+          [
+            916
+          ]
+        ]
+      }
     },
     {
       "question": "Klaim dengan rekening dipakai bersama terjadi di penyedia mana?",
-      "expect": {"route": "data", "first_row": "Klinik Demo Melati Jakarta Timur", "mentions": ["Melati"]}
+      "expect": {
+        "route": "data",
+        "first_row": "Klinik Demo Melati Jakarta Timur",
+        "mentions": [
+          "Melati"
+        ]
+      }
     },
     {
       "question": "Kenapa klaim di Klinik Demo Melati Jakarta Timur mencurigakan?",
-      "expect": {"route": "agent", "min_steps": 2, "mentions": ["Melati", ["rekening"], ["malam", "akhir pekan", "dokter", "penggelembungan", "reimbursement", "terbukti fraud"]]}
+      "expect": {
+        "route": "agent",
+        "min_steps": 2,
+        "mentions": [
+          "Melati",
+          [
+            "rekening"
+          ],
+          [
+            "malam",
+            "akhir pekan",
+            "dokter",
+            "penggelembungan",
+            "reimbursement",
+            "terbukti fraud"
+          ]
+        ]
+      }
     },
     {
       "question": "Apa yang harus dilakukan menurut SOP bila ada rekening dipakai banyak peserta?",
-      "expect": {"mentions": ["rekening", ["3 peserta", "tiga peserta"], ["4.3", "keterkaitan", "seluruh klaim"]]}
+      "expect": {
+        "mentions": [
+          "rekening",
+          [
+            "3 peserta",
+            "tiga peserta"
+          ],
+          [
+            "4.3",
+            "keterkaitan",
+            "seluruh klaim"
+          ]
+        ]
+      }
     },
     {
       "question": "Penyedia mana yang tingkat alert-nya melewati batas audit di SOP pada Oktober 2026, dan apa tindak lanjut yang diwajibkan?",
-      "expect": {"route": "agent", "min_steps": 2, "mentions": ["Melati", "Cendana", "Kenanga", ["10 persen", "10%", "10 %"], ["audit"]]}
-    },
-    {
-      "question": "Rasio klaim produk mana yang melewati target di SOP penanganan klaim, dan berapa selisihnya?",
-      "expect": {"route": "agent", "min_steps": 2, "numbers": [80.25, 75.47], "mentions": ["Kumpulan Standar", "Sehat Silver", ["75 persen", "75%", "75 %"]]}
+      "expect": {
+        "route": "agent",
+        "min_steps": 2,
+        "mentions": [
+          "Melati",
+          "Cendana",
+          "Kenanga",
+          [
+            "10 persen",
+            "10%",
+            "10 %"
+          ],
+          [
+            "audit"
+          ]
+        ]
+      }
     },
     {
       "question": "Lonjakan klaim DBD di awal 2026 itu wabah atau fraud, dan bagaimana SOP memperlakukannya?",
-      "expect": {"route": "agent", "min_steps": 2, "mentions": [["DBD", "dengue", "demam berdarah"], ["wabah", "tersebar", "musim"], ["SOP"]]}
+      "expect": {
+        "route": "agent",
+        "min_steps": 2,
+        "mentions": [
+          [
+            "DBD",
+            "dengue",
+            "demam berdarah"
+          ],
+          [
+            "wabah",
+            "tersebar",
+            "musim"
+          ],
+          [
+            "SOP"
+          ]
+        ]
+      }
     },
     {
       "question": "Buatkan ringkasan untuk Kepala SIU: kerugian fraud yang sudah terbukti, potensi kerugian yang belum diperiksa, dan tiga tindakan prioritas menurut SOP.",
-      "expect": {"route": "agent", "min_steps": 2, "numbers": [22.53, 5.53], "mentions": [["SOP"], ["recovery", "ditagih kembali", "audit"]]}
+      "expect": {
+        "route": "agent",
+        "min_steps": 2,
+        "numbers": [
+          22.53,
+          5.53
+        ],
+        "mentions": [
+          [
+            "SOP"
+          ],
+          [
+            "recovery",
+            "ditagih kembali",
+            "audit"
+          ]
+        ]
+      }
     }
   ]
 }
